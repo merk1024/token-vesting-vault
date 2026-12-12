@@ -63,7 +63,7 @@ The coverage task prints a summary and generates an HTML report at `coverage/ind
 
 Locally, Solidity 0.8.20 compiled 12 Solidity files successfully. Both the regular and instrumented test runs passed all 24 tests (15 original and 9 added). The coverage report produced these results:
 
-[Result viedeo]([https://example.com](https://drive.google.com/file/d/17I2-PkaE0NJKC1POvODgDhWeAjpvGdq2/view?usp=drive_link)"Подсказка")
+[Result viedeo](https://drive.google.com/file/d/17I2-PkaE0NJKC1POvODgDhWeAjpvGdq2/view?usp=drive_link)"Подсказка"
 
 | Scope | Statements | Branches | Functions | Lines |
 | --- | ---: | ---: | ---: | ---: |
