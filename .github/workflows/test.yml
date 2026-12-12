@@ -1,8 +1,8 @@
-
 name: Solidity Tests
 
 on:
   push:
+  pull_request:
   workflow_dispatch:
 
 jobs:
@@ -17,9 +17,24 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: npm
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
 
-      - name: Run 15 tests
+      - name: Compile contracts
+        run: npm run compile
+
+      - name: Run test suite
         run: npm test
+
+      - name: Measure code coverage
+        run: npm run coverage
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: solidity-coverage
+          path: |
+            coverage/
+            coverage.json

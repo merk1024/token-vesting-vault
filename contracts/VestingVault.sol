@@ -6,7 +6,7 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
-/// @title VestingVault — token vesting with cliff, linear unlock and revocation (STUDENT STARTER)
+/// @title VestingVault — token vesting with cliff, linear unlock and revocation
 /// @notice One vault holds tokens for many beneficiaries. The owner (e.g. the project team)
 ///         creates schedules; beneficiaries (team, investors, advisors) receive tokens over time.
 contract VestingVault is Ownable, ReentrancyGuard {
@@ -56,6 +56,14 @@ contract VestingVault is Ownable, ReentrancyGuard {
     //   remember the id in _schedulesOf[beneficiary], totalAllocated += amount,
     //   emit ScheduleCreated. Return the id.
     // ------------------------------------------------------------
+    /// @notice Reserves vault funds for a new vesting schedule. Only the owner may call this.
+    /// @param beneficiary Address entitled to the vested tokens.
+    /// @param amount Total allocation in the token's smallest units.
+    /// @param start Unix timestamp from which vesting is calculated.
+    /// @param cliff Seconds from start until tokens first become eligible to vest.
+    /// @param duration Seconds from start until the entire allocation is vested.
+    /// @param revocable Whether the owner may stop vesting and recover the unvested tokens.
+    /// @return id Identifier of the new schedule.
     function createSchedule(
         address beneficiary,
         uint256 amount,
@@ -90,11 +98,19 @@ contract VestingVault is Ownable, ReentrancyGuard {
     //   otherwise                -> total * (t - start) / duration     (integer division, rounds down)
     // vestedAmount(id) reverts for an unknown id. releasable(id) = vestedAmount(id) - released.
     // ------------------------------------------------------------
+    /// @notice Returns cumulative vested tokens, including tokens already released.
+    /// @dev Reverts for an unknown schedule. Revoked schedules use their revocation timestamp.
+    /// @param id Schedule identifier.
+    /// @return The vested amount in the token's smallest units.
     function vestedAmount(uint256 id) public view returns (uint256) {
         require(id > 0 && id <= scheduleCount, "unknown schedule");
         return _vested(schedules[id]);
     }
 
+    /// @notice Returns vested tokens that are still available for payout.
+    /// @dev Reverts for an unknown schedule.
+    /// @param id Schedule identifier.
+    /// @return The amount available in the token's smallest units.
     function releasable(uint256 id) public view returns (uint256) {
         require(id > 0 && id <= scheduleCount, "unknown schedule");
         return _vested(schedules[id]) - schedules[id].released;
@@ -106,6 +122,9 @@ contract VestingVault is Ownable, ReentrancyGuard {
     // Order matters: update state FIRST (released, totalAllocated), send tokens LAST.
     // Use SafeERC20 (token.safeTransfer). Emit Released.
     // ------------------------------------------------------------
+    /// @notice Pays all currently releasable tokens to the current beneficiary.
+    /// @dev Anyone may call this. Reverts for an unknown schedule or an empty payout.
+    /// @param id Schedule identifier.
     function release(uint256 id) external nonReentrant {
         require(id > 0 && id <= scheduleCount, "unknown schedule");
         Schedule storage s = schedules[id];
@@ -125,6 +144,9 @@ contract VestingVault is Ownable, ReentrancyGuard {
     // After revoking, vesting is frozen: set revoked = true, revokedAt = now.
     // totalAllocated must drop by the returned amount. Emit Revoked.
     // ------------------------------------------------------------
+    /// @notice Stops accrual and returns unvested tokens to the owner.
+    /// @dev Only the owner may revoke an active revocable schedule. Vested funds remain claimable.
+    /// @param id Schedule identifier.
     function revoke(uint256 id) external onlyOwner nonReentrant {
         require(id > 0 && id <= scheduleCount, "unknown schedule");
         Schedule storage s = schedules[id];
@@ -135,7 +157,7 @@ contract VestingVault is Ownable, ReentrancyGuard {
         s.revoked = true;
         s.revokedAt = uint64(block.timestamp);
         totalAllocated -= unvested;
-        token.safeTransfer(owner(), unvested);
+        if (unvested > 0) token.safeTransfer(owner(), unvested);
         emit Revoked(id, unvested);
     }
 
@@ -145,6 +167,10 @@ contract VestingVault is Ownable, ReentrancyGuard {
     //   (rescues tokens sent by mistake / returned by nobody). Reverts if the amount is 0.
     // schedulesOf(beneficiary): ids of schedules currently owned by the address.
     // ------------------------------------------------------------
+    /// @notice Sends all unallocated vault tokens to the specified recipient.
+    /// @dev Only the owner may call this. Reverts if the recipient is zero or there are no surplus tokens.
+    /// @param to Address receiving the unallocated tokens.
+    /// @return amount Number of tokens withdrawn in the token's smallest units.
     function withdrawUnallocated(address to) external onlyOwner nonReentrant returns (uint256 amount) {
         require(to != address(0), "zero recipient");
         uint256 balance = token.balanceOf(address(this));
@@ -153,6 +179,9 @@ contract VestingVault is Ownable, ReentrancyGuard {
         token.safeTransfer(to, amount);
     }
 
+    /// @notice Lists the schedules currently assigned to a beneficiary.
+    /// @param beneficiary Address whose schedule identifiers are requested.
+    /// @return The identifiers, in an order that may change after a transfer.
     function schedulesOf(address beneficiary) external view returns (uint256[] memory) {
         return _schedulesOf[beneficiary];
     }
@@ -163,6 +192,10 @@ contract VestingVault is Ownable, ReentrancyGuard {
     // schedulesOf must reflect the change (old owner no longer lists it, new owner does).
     // Emit ScheduleTransferred.
     // ------------------------------------------------------------
+    /// @notice Transfers the rights to future payouts while preserving the payment history.
+    /// @dev Only the current beneficiary may call this.
+    /// @param id Schedule identifier.
+    /// @param newBeneficiary Nonzero recipient distinct from the current beneficiary.
     function transferSchedule(uint256 id, address newBeneficiary) external {
         require(id > 0 && id <= scheduleCount, "unknown schedule");
         require(newBeneficiary != address(0), "zero beneficiary");
@@ -191,7 +224,11 @@ contract VestingVault is Ownable, ReentrancyGuard {
         uint256 startTime = uint256(s.start);
         if (t < startTime + uint256(s.cliff)) return 0;
         if (t >= startTime + uint256(s.duration)) return s.total;
-        return s.total * (t - startTime) / uint256(s.duration);
+        uint256 elapsed = t - startTime;
+        uint256 duration = uint256(s.duration);
+        // Split total into quotient and remainder. Both elapsed and remainder are below duration,
+        // which fits in uint64, so their product fits in uint256 even for very large allocations.
+        return (s.total / duration) * elapsed + (s.total % duration) * elapsed / duration;
     }
 
 }
